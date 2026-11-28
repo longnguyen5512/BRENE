@@ -468,15 +468,18 @@ if [[ "${config_hide_suspicious_pty}" == "1" ]]; then
 	done
 fi
 
+# Exclude root-granted manager apps (e.g. Morphe) from SUSFS priority_uid_filter so su_compat remains accessible
+PRIORITY_UID_EXCLUDE_REGEX="^(app\.morphe\.manager|app\.morphe\.manager\.debug)$"
+
 # Hide third party apps
 if [[ "${config_hide_third_party_apps}" == "1" ]]; then
-	packages=$(cmd package list packages -3 | awk -F: '{pkg = pkg (pkg ? "," : "") $2} END {print pkg}')
+	packages=$(cmd package list packages -3 | awk -F: -v re="${PRIORITY_UID_EXCLUDE_REGEX}" '$2 !~ re {pkg = pkg (pkg ? "," : "") $2} END {print pkg}')
 	${SUSFS_BIN} set_priority_uid_filter "${packages}"
 fi
 
 # Hide all apps with uid >= 10000
 if [[ "${config_hide_all_apps_with_uid_10000_and_above}" == "1" ]]; then
-	packages=$(awk '$2 >= 10000 {pkg = pkg (pkg ? "," : "") $1} END {print pkg}' /data/system/packages.list)
+	packages=$(awk -v re="${PRIORITY_UID_EXCLUDE_REGEX}" '$2 >= 10000 && $1 !~ re {pkg = pkg (pkg ? "," : "") $1} END {print pkg}' /data/system/packages.list)
 	${SUSFS_BIN} set_priority_uid_filter "${packages}"
 fi
 
