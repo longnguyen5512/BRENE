@@ -88,6 +88,7 @@ custom_open_redirect.txt
 custom_sus_path_uid_filter.txt
 usb_debug_allow_apps.txt
 accessibility_allow_apps.txt
+priority_uid_filter_exceptions.txt
 remove_sus_dir_sdcard_android_data_media_obb.txt
 hide_data_local_tmp_exceptions.txt
 hide_non_standard_sdcard_paths_exceptions.txt
@@ -95,6 +96,9 @@ hide_non_standard_sdcard_paths_exceptions.txt
 for file in ${files}; do
 	if [[ ! -f "${PERSISTENT_DIR}/${file}" ]]; then
 		touch "${PERSISTENT_DIR}/${file}" && echo "[✅] Added ${file}"
+		if [[ "${file}" == "priority_uid_filter_exceptions.txt" ]]; then
+			printf '%s\n' "app.morphe.manager" "app.morphe.manager.debug" > "${PERSISTENT_DIR}/${file}"
+		fi
 	fi
 done
 
