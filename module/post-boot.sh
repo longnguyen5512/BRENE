@@ -522,6 +522,9 @@ if [[ "${config_hide_vector_injection}" == "1" ]]; then
 
 		brene_sus_map "${i}"
 	done
+	# Unmount Vector's dex2oat bind-mounts from app mount namespaces by default
+	brene_kernel_umount "/apex/com.android.art/bin/dex2oat32"
+	brene_kernel_umount "/apex/com.android.art/bin/dex2oat64"
 fi
 
 update_config_date
