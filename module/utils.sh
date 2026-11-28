@@ -263,3 +263,32 @@ apply_usb_debug_allow_apps() {
 		printf '%s' "${tls_port}" > "${tls_param}" 2>/dev/null || true
 	fi
 }
+
+# Build and apply susfs priority_uid_filter while excluding packages in priority_uid_filter_exceptions.txt
+apply_priority_uid_filter() {
+	local exc_file="${PERSISTENT_DIR}/priority_uid_filter_exceptions.txt"
+	local cfg_file="${PERSISTENT_DIR}/config.sh"
+	if [ ! -f "${exc_file}" ]; then
+		printf '%s\n' "app.morphe.manager" "app.morphe.manager.debug" > "${exc_file}"
+	fi
+	[ -f "${cfg_file}" ] && . "${cfg_file}" 2>/dev/null || true
+
+	local packages=""
+	if [ "${config_hide_all_apps_with_uid_10000_and_above}" = "1" ]; then
+		packages=$(awk '
+			NR==FNR { gsub(/\r/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if ($0 != "" && $0 !~ /^#/) exc[$0]=1; next }
+			$2 >= 10000 && !($1 in exc) { pkg = pkg (pkg ? "," : "") $1 }
+			END { print pkg }
+		' "${exc_file}" /data/system/packages.list 2>/dev/null)
+	elif [ "${config_hide_third_party_apps}" = "1" ]; then
+		packages=$(cmd package list packages -3 2>/dev/null | awk -F: '
+			NR==FNR { gsub(/\r/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if ($0 != "" && $0 !~ /^#/) exc[$0]=1; next }
+			!($2 in exc) { pkg = pkg (pkg ? "," : "") $2 }
+			END { print pkg }
+		' "${exc_file}" -)
+	else
+		return 0
+	fi
+
+	[ -n "${packages}" ] && "${SUSFS_BIN}" set_priority_uid_filter "${packages}"
+}

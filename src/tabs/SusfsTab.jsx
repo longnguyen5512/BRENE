@@ -42,6 +42,12 @@ const MANUAL_TABS = [
 		fieldLabel: 'Accessibility Allow Apps (1 package/line)',
 		file: 'accessibility_allow_apps.txt',
 	},
+	{
+		id: 'uid_ex',
+		label: 'Priority UID Exceptions',
+		fieldLabel: 'Priority UID Filter Exceptions (1 package/line)',
+		file: 'priority_uid_filter_exceptions.txt',
+	},
 ]
 
 export function SusfsTab({ status, config, onToggle, uname, setUname }) {
@@ -56,6 +62,7 @@ export function SusfsTab({ status, config, onToggle, uname, setUname }) {
 		uid: '',
 		usb: '',
 		acc: '',
+		uid_ex: '',
 	})
 
 	useEffect(() => {
@@ -95,6 +102,20 @@ PERSISTENT_DIR=${PERSISTENT_DIR} sync_zygisk_state
 		})
 	}
 
+	const savePriorityUidExceptions = (content) => {
+		exec(`
+cat <<'UNIQUE_EOF' > ${PERSISTENT_DIR}/priority_uid_filter_exceptions.txt
+${content}
+UNIQUE_EOF
+SUSFS_BIN=/data/adb/ksu/bin/susfs
+PERSISTENT_DIR=${PERSISTENT_DIR}
+. /data/adb/modules/brene/utils.sh 2>/dev/null || true
+apply_priority_uid_filter
+		`).then((result) => {
+			toast(result.errno === 0 ? t('Saved and applied') : result.stderr)
+		})
+	}
+
 	const handleManualApply = async () => {
 		const active = MANUAL_TABS.find((x) => x.id === subTab)
 		if (!active) return
@@ -107,6 +128,11 @@ PERSISTENT_DIR=${PERSISTENT_DIR} sync_zygisk_state
 
 		if (active.id === 'acc') {
 			saveAccAllowApps(content)
+			return
+		}
+
+		if (active.id === 'uid_ex') {
+			savePriorityUidExceptions(content)
 			return
 		}
 
@@ -279,7 +305,7 @@ PERSISTENT_DIR=${PERSISTENT_DIR} sync_zygisk_state
 				</div>
 
 				<div className="p-4 flex flex-col gap-3">
-					{(activeMeta.id === 'usb' || activeMeta.id === 'acc') && (
+					{(activeMeta.id === 'usb' || activeMeta.id === 'acc' || activeMeta.id === 'uid_ex') && (
 						<M3Button
 							variant="outlined"
 							onClick={() => setPickerOpen(true)}
@@ -313,6 +339,8 @@ PERSISTENT_DIR=${PERSISTENT_DIR} sync_zygisk_state
 					setPickerOpen(false)
 					if (subTab === 'acc') {
 						saveAccAllowApps(content)
+					} else if (subTab === 'uid_ex') {
+						savePriorityUidExceptions(content)
 					} else {
 						saveUsbDebugApps(content)
 					}
