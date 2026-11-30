@@ -87,9 +87,6 @@ hide_non_standard_sdcard_paths_exceptions.txt
 for file in ${files}; do
 	if [[ ! -f "${PERSISTENT_DIR}/${file}" ]]; then
 		touch "${PERSISTENT_DIR}/${file}" && echo "[✅] Added ${file}"
-		if [[ "${file}" == "priority_uid_filter_exceptions.txt" ]]; then
-			printf '%s\n' "app.morphe.manager" "app.morphe.manager.debug" > "${PERSISTENT_DIR}/${file}"
-		fi
 	fi
 done
 
