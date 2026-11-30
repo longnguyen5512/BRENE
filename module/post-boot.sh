@@ -23,14 +23,18 @@ if [[ "${config_spoof_system_properties}" == "1" ]]; then
 	# set after vold settles so the encrypted transition still reaches vendor init triggers
 	if_prop_exits_resetprop_n "ro.crypto.state" "encrypted"
 fi
-# Spoof OS Security Patch Level Property
-if [[ "${config_spoof_os_security_patch_level_property}" == "1" ]]; then
-	spoof_os_security_patch_level_property
-fi
-# Spoof Vendor Security Patch Level Property
-if [[ "${config_spoof_vendor_security_patch_level_property}" == "1" ]]; then
-	spoof_vendor_security_patch_level_property
-fi
+# OS/Vendor Security Patch Level are spoofed once in post-fs-data.sh, before
+# zygote forks and caches Build.VERSION.SECURITY_PATCH. Re-running
+# spoof_os/vendor_security_patch_level_property() here used to redo it after
+# boot with BRENE's own independent rolling-date guess, which can disagree
+# with AlwaysStrong/tricky_store's post-fs-data write (synced with its
+# security_patch.txt for TEE attestation) if that module also owns the
+# property. The result was a live-property vs Build.* mismatch Duck Detector
+# flags under System Properties ("ro.build.version.security_patch <>
+# Build.VERSION.SECURITY_PATCH"), with no benefit: nothing re-reads this
+# property later the way ro.crypto.state's vendor init triggers do above.
+# See PIXEL5_MODULE_UPDATE_NOTES.md section 1 and CLAUDE.md "No spoofing
+# overlap" (AlwaysStrong owns attestation-facing properties).
 
 # Remove "..5.u.S"
 TARGET="..5.u.S"
@@ -330,6 +334,13 @@ if [[ "${config_pif_props}" == "1" ]]; then
 	resetprop | grep -iE "pihook|pixelprops|spoof" | awk -F'[][]' '{print $2}' | while read -r prop; do
 		resetprop -d -p "${prop}"
 	done
+fi
+
+# Reclaim prop_area holes left by property deletions without --force
+if [[ -x "/data/adb/modules/vneid_persist/bin/resetprop-rs" ]]; then
+	/data/adb/modules/vneid_persist/bin/resetprop-rs --compact 2>/dev/null || true
+else
+	resetprop -c 2>/dev/null || true
 fi
 
 # Spoof Android Verified Boot Hash Property

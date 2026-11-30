@@ -252,7 +252,7 @@ apply_priority_uid_filter() {
 	local exc_file="${PERSISTENT_DIR}/priority_uid_filter_exceptions.txt"
 	local cfg_file="${PERSISTENT_DIR}/config.sh"
 	if [ ! -f "${exc_file}" ]; then
-		printf '%s\n' "app.morphe.manager" "app.morphe.manager.debug" > "${exc_file}"
+		: > "${exc_file}"
 	fi
 	[ -f "${cfg_file}" ] && . "${cfg_file}" 2>/dev/null || true
 
