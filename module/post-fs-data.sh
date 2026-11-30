@@ -102,13 +102,24 @@ fi
 if [[ "${config_spoof_system_properties}" == "1" ]]; then
 	spoof_system_properties
 fi
-# Spoof OS Security Patch Level Property
-if [[ "${config_spoof_os_security_patch_level_property}" == "1" ]]; then
+# Spoof OS Security Patch Level Property (skip if AlwaysStrong/TrickyStore manages security_patch.txt)
+if [[ "${config_spoof_os_security_patch_level_property}" == "1" ]] && [[ ! -s "/data/adb/tricky_store/security_patch.txt" ]]; then
 	spoof_os_security_patch_level_property
 fi
-# Spoof Vendor Security Patch Level Property
-if [[ "${config_spoof_vendor_security_patch_level_property}" == "1" ]]; then
+# Spoof Vendor Security Patch Level Property (skip if AlwaysStrong/TrickyStore manages security_patch.txt)
+if [[ "${config_spoof_vendor_security_patch_level_property}" == "1" ]] && [[ ! -s "/data/adb/tricky_store/security_patch.txt" ]]; then
 	spoof_vendor_security_patch_level_property
+fi
+
+# Spoof ro.build.host before zygote forks, so Build.HOST (a static field the
+# framework caches once per process at first read) matches the live property
+# instead of the raw CI hostname. Doing this only in post-boot.sh (as before)
+# runs after zygote/system_server/early apps already cached the unspoofed
+# value, which is what Duck Detector's "ro.build.host <> Build.HOST: Mismatch"
+# System Properties finding caught. The post-boot.sh call stays as a
+# defensive re-apply; this early one is what actually fixes the mismatch.
+if [[ "${config_rom_props}" == "1" ]]; then
+	if_prop_exits_resetprop_n "ro.build.host" "abfarm-us-west1-c-0001"
 fi
 
 if [[ "${config_brene_logs}" == "1" ]]; then
