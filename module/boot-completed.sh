@@ -66,12 +66,6 @@ if [[ "${config_shrink_buffer_size}" == "1" ]]; then
 	logcat -G 64K
 fi
 
-# Hide Vector Injection (Xposed Framework)
-if [[ "${config_hide_vector_injection}" == "1" ]]; then
-	brene_sus_map "/data/adb/modules/zygisk_vector/zygisk/arm64-v8a.so"
-	brene_sus_map "/data/adb/modules/zygisk_vector/zygisk/armeabi-v7a.so"
-fi
-
 # Run post-boot stage
 sh "${MODDIR}/post-boot.sh" &
 
