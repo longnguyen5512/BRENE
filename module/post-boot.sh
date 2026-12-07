@@ -563,6 +563,12 @@ if [[ "${config_hide_lineage_strings}" == "1" ]]; then
 	brene_open_redirect "${path}" "${fake_file_path}" '3'
 fi
 
+# Hide NeoZygisk working directory
+if [[ -e "/data/system/neozygisk" ]]; then
+	brene_sus_path "/data/system/neozygisk"
+	brene_sus_path_loop "/data/system/neozygisk"
+fi
+
 # Hide Vector Injection (Xposed Framework)
 if [[ "${config_hide_vector_injection}" == "1" ]]; then
 	for i in /data/adb/modules/zygisk_vector/zygisk/*; do
