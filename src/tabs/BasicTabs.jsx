@@ -10,7 +10,7 @@ import {
 	M3TextField,
 	SectionLabel,
 } from '../components/M3.jsx'
-import { MODDIR, PERSISTENT_DIR, updateConfig2, writePersistentFile } from '../lib/brene.js'
+import { MODDIR, PERSISTENT_DIR, writePersistentFile } from '../lib/brene.js'
 import { useI18n } from '../lib/i18n.jsx'
 import { exec, toast } from '../lib/kernelsu.js'
 
@@ -275,7 +275,7 @@ export function HidingTab({ config, onToggle }) {
 	)
 }
 
-export function SpoofingTab({ config, onToggle, vbh, setVbh }) {
+export function SpoofingTab({ config, onToggle }) {
 	const { t } = useI18n()
 	return (
 		<div className="flex flex-col">
@@ -331,27 +331,6 @@ export function SpoofingTab({ config, onToggle, vbh, setVbh }) {
 						/>
 					}
 				/>
-				<div className="p-4 flex flex-col gap-3">
-					<M3TextField
-						label={t('Spoof verified boot hash property')}
-						placeholder="e.g. df2352c282aj56e1489a3e220305hb827e54ba65a1293ab7409f2d46a3666b5a (64 digits)"
-						value={vbh}
-						onChange={setVbh}
-					/>
-					<div className="flex justify-end">
-						<M3Button
-							variant="filled"
-							onClick={() => {
-								updateConfig2('config_spoof_verified_boot_hash', vbh)
-								exec(`resetprop -n ro.boot.vbmeta.digest ${vbh}`).then((res) => {
-									toast(res.errno === 0 ? 'Reboot not required' : 'Failed to update prop')
-								})
-							}}
-						>
-							{t('Apply')}
-						</M3Button>
-					</div>
-				</div>
 			</CardGroup>
 		</div>
 	)

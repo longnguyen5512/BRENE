@@ -65,7 +65,6 @@ export function App() {
 
 	const [config, setConfig] = useState({})
 	const [uname, setUname] = useState({ release: '', version: '' })
-	const [vbh, setVbh] = useState('')
 
 	const tabBtnRefs = useRef({})
 	const touchStart = useRef({ x: 0, y: 0 })
@@ -88,7 +87,6 @@ export function App() {
 				release: parsed.config_custom_uname_kernel_release || '',
 				version: parsed.config_custom_uname_kernel_version || '',
 			})
-			setVbh(parsed.config_spoof_verified_boot_hash || '')
 		})
 	}, [])
 
@@ -294,7 +292,7 @@ export function App() {
 				{activeTab === 'android' && <AndroidTab config={config} onToggle={handleToggle} />}
 				{activeTab === 'hiding' && <HidingTab config={config} onToggle={handleToggle} />}
 				{activeTab === 'spoofing' && (
-					<SpoofingTab config={config} onToggle={handleToggle} vbh={vbh} setVbh={setVbh} />
+					<SpoofingTab config={config} onToggle={handleToggle} />
 				)}
 				{activeTab === 'susfs' && (
 					<SusfsTab
