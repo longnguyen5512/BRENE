@@ -18,6 +18,14 @@ if [[ "$1" == "whiteouts" ]]; then
 	exit 0
 fi
 
+# Apply early-boot stealth before waiting on emulated storage so apps
+# launched right after unlock cannot race getpriority or /data/system/neozygisk.
+if [[ -e "/data/system/neozygisk" ]]; then
+	brene_sus_path "/data/system/neozygisk"
+	brene_sus_path_loop "/data/system/neozygisk"
+fi
+apply_priority_uid_filter
+
 until [[ -e "/storage/emulated/0/Android" ]]; do sleep 1; done
 
 ## System Property Spoofing
@@ -483,9 +491,6 @@ if [[ "${config_hide_suspicious_pty}" == "1" ]]; then
 	done
 fi
 
-# Apply SUSFS priority_uid_filter (excluding packages in priority_uid_filter_exceptions.txt)
-apply_priority_uid_filter
-
 # Developer Options
 if [[ "${config_developer_options}" == "1" ]]; then
 	settings put global development_settings_enabled 1
@@ -561,12 +566,6 @@ if [[ "${config_hide_lineage_strings}" == "1" ]]; then
 	fake_file_path="${PERSISTENT_DIR}/fake_files/${file_name}"
 	[[ ! -f "${fake_file_path}" ]] && touch "${fake_file_path}"
 	brene_open_redirect "${path}" "${fake_file_path}" '3'
-fi
-
-# Hide NeoZygisk working directory
-if [[ -e "/data/system/neozygisk" ]]; then
-	brene_sus_path "/data/system/neozygisk"
-	brene_sus_path_loop "/data/system/neozygisk"
 fi
 
 # Hide Vector Injection (Xposed Framework)
