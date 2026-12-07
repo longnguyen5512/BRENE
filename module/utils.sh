@@ -151,6 +151,23 @@ update_config_date() {
 	sed -i "s/^CURRENT_DAY=.*/CURRENT_DAY='$(busybox date +%d)'/" ${PERSISTENT_DIR}/config.sh
 }
 
+update_module_description() {
+	STATUS=$1
+	SUSFS_KERNEL_FEATURES=10
+	SUSFS_VARIANT=$(${SUSFS_BIN} show variant)
+	SUSFS_VERSION=$(${SUSFS_BIN} show version)
+	DESCRIPTION="Root hiding module for KernelSU with SUSFS support and more"
+	SUSFS_KERNEL_FEATURES_ENABLED=$(${SUSFS_BIN} show enabled_features | wc -l)
+	KERNEL_VERSION=$(cat /proc/version | awk '{print $3}' | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+')
+
+	if [[ "${SUSFS_VERSION}" == "v2"* ]]; then
+		${KSU_BIN} module config set override.description "[Status: ${STATUS} | Kernel Version: ${KERNEL_VERSION} | SUSFS: ${SUSFS_VERSION} (${SUSFS_VARIANT}) | SUSFS Kernel Features: ${SUSFS_KERNEL_FEATURES_ENABLED}/${SUSFS_KERNEL_FEATURES} enabled] ${DESCRIPTION}"
+	else
+		STATUS="Not Working ❌"
+		${KSU_BIN} module config set override.description "[Status: ${STATUS} | Kernel Version: ${KERNEL_VERSION} | SUSFS: ${SUSFS_VERSION} (${SUSFS_VARIANT}) | SUSFS Kernel Features: ${SUSFS_KERNEL_FEATURES_ENABLED}/${SUSFS_KERNEL_FEATURES} enabled] ${DESCRIPTION}"
+	fi
+}
+
 brene_sus_path() {
 	if ${SUSFS_BIN} add_sus_path "$1" && [[ "${config_brene_logs}" == "1" ]]; then
 		echo "[sus_path]: $1" >> "${PERSISTENT_DIR}/logs.txt"

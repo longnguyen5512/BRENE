@@ -53,15 +53,6 @@ else
 	abort "[❌] Not supported SUSFS version ${susfs_version}!"
 fi
 
-# Reset module description
-susfs_total_features=10
-susfs_variant=$(${SUSFS_BIN} show variant)
-susfs_features_number=$(${SUSFS_BIN} show enabled_features | wc -l)
-kernel_version=$(cat /proc/version | awk '{print $3}' | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+')
-description="Root hiding module for KernelSU with SUSFS support and more"
-status="Waiting for reboot ⏱️"
-${KSU_BIN} module config set override.description "[Status: ${status} | Kernel Version: ${kernel_version} | SUSFS: ${susfs_version} (${susfs_variant}) | SUSFS Kernel Features: ${susfs_features_number}/${susfs_total_features} enabled] ${description}"
-
 # Disable other SUSFS modules
 [[ -e "${KSU_MODULES_DIR}/susfs4ksu" ]] && {
 	touch "${KSU_MODULES_DIR}/susfs4ksu/disable" && echo '[✅] Disabling other SUSFS module'
@@ -124,3 +115,5 @@ mkdir -p "${PERSISTENT_DIR}/fake_files"
 if [[ "${KSU_HAS_HOT_INSTALL}" == true ]]; then
 	export MODULE_HOT_INSTALL_REQUEST=true
 fi
+
+update_module_description "Waiting for reboot ⏱️"
