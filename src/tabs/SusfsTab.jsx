@@ -48,6 +48,12 @@ const MANUAL_TABS = [
 		fieldLabel: 'Priority UID Filter Exceptions (1 package/line)',
 		file: 'priority_uid_filter_exceptions.txt',
 	},
+	{
+		id: 'vfs',
+		label: 'VFS Whiteouts',
+		fieldLabel: 'VFS Whiteout Apps (1 package/line)',
+		file: 'vfs_whiteout_apps.txt',
+	},
 ]
 
 export function SusfsTab({ status, config, onToggle, uname, setUname }) {
@@ -63,6 +69,7 @@ export function SusfsTab({ status, config, onToggle, uname, setUname }) {
 		usb: '',
 		acc: '',
 		uid_ex: '',
+		vfs: '',
 	})
 
 	useEffect(() => {
@@ -116,6 +123,17 @@ apply_priority_uid_filter
 		})
 	}
 
+	const saveVfsWhiteouts = (content) => {
+		exec(`
+cat <<'UNIQUE_EOF' > ${PERSISTENT_DIR}/vfs_whiteout_apps.txt
+${content}
+UNIQUE_EOF
+sh /data/adb/modules/brene/post-boot.sh whiteouts
+		`).then((result) => {
+			toast(result.errno === 0 ? t('Saved and applied') : result.stderr)
+		})
+	}
+
 	const handleManualApply = async () => {
 		const active = MANUAL_TABS.find((x) => x.id === subTab)
 		if (!active) return
@@ -133,6 +151,11 @@ apply_priority_uid_filter
 
 		if (active.id === 'uid_ex') {
 			savePriorityUidExceptions(content)
+			return
+		}
+
+		if (active.id === 'vfs') {
+			saveVfsWhiteouts(content)
 			return
 		}
 
@@ -305,7 +328,10 @@ apply_priority_uid_filter
 				</div>
 
 				<div className="p-4 flex flex-col gap-3">
-					{(activeMeta.id === 'usb' || activeMeta.id === 'acc' || activeMeta.id === 'uid_ex') && (
+					{(activeMeta.id === 'usb' ||
+						activeMeta.id === 'acc' ||
+						activeMeta.id === 'uid_ex' ||
+						activeMeta.id === 'vfs') && (
 						<M3Button
 							variant="outlined"
 							onClick={() => setPickerOpen(true)}
@@ -341,6 +367,8 @@ apply_priority_uid_filter
 						saveAccAllowApps(content)
 					} else if (subTab === 'uid_ex') {
 						savePriorityUidExceptions(content)
+					} else if (subTab === 'vfs') {
+						saveVfsWhiteouts(content)
 					} else {
 						saveUsbDebugApps(content)
 					}

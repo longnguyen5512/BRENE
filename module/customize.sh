@@ -40,6 +40,7 @@ fi
 cp -f "${MODPATH}/tools/susfs" "${DEST_BIN_DIR}"
 chmod +x "${MODPATH}/inotify.sh"
 chmod +x "${MODPATH}/post-boot.sh"
+chmod +x "${MODPATH}/prop_watch.sh"
 chmod +x "${MODPATH}/remove_sus_dir.sh"
 chmod +x "${MODPATH}/remove_ksu_directory.sh"
 chmod 755 "${DEST_BIN_DIR}/susfs"
@@ -63,6 +64,9 @@ fi
 [[ -e "${KSU_MODULES_DIR}/ReSuSFS" ]] && {
 	touch "${KSU_MODULES_DIR}/ReSuSFS/disable" && echo '[✅] Disabling other SUSFS module'
 }
+[[ -e "${KSU_MODULES_DIR}/vneid_persist" ]] && {
+	touch "${KSU_MODULES_DIR}/vneid_persist/disable" && echo '[✅] Disabling vneid_persist (merged into BRENE)'
+}
 
 echo "[✅] Preparing brene persistent directory (${PERSISTENT_DIR})"
 mkdir -p "${PERSISTENT_DIR}"
@@ -80,13 +84,25 @@ custom_sus_path_uid_filter.txt
 usb_debug_allow_apps.txt
 accessibility_allow_apps.txt
 priority_uid_filter_exceptions.txt
+vfs_whiteout_apps.txt
 remove_sus_dir_sdcard_android_data_media_obb.txt
 hide_data_local_tmp_exceptions.txt
 hide_non_standard_sdcard_paths_exceptions.txt
 "
 for file in ${files}; do
 	if [[ ! -f "${PERSISTENT_DIR}/${file}" ]]; then
-		touch "${PERSISTENT_DIR}/${file}" && echo "[✅] Added ${file}"
+		if [[ "${file}" == "vfs_whiteout_apps.txt" ]]; then
+			if [[ -f "${KSU_MODULES_DIR}/vneid_persist/target_pkgs.txt" ]]; then
+				cp "${KSU_MODULES_DIR}/vneid_persist/target_pkgs.txt" "${PERSISTENT_DIR}/${file}"
+			else
+				printf '%s\n' "com.vnid" "com.google.android.apps.walletnfcrel" > "${PERSISTENT_DIR}/${file}"
+			fi
+		elif [[ "${file}" == "remove_sus_dir_sdcard_android_data_media_obb.txt" ]]; then
+			printf '%s\n' "moe.shizuku.privileged.api" "org.frknkrc44.hma_oss" > "${PERSISTENT_DIR}/${file}"
+		else
+			touch "${PERSISTENT_DIR}/${file}"
+		fi
+		echo "[✅] Added ${file}"
 	fi
 done
 

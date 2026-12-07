@@ -13,6 +13,11 @@ CUSTOM_ROM_NAMES="lineage|infinity|evolution|crdroid|mistos|axion|pixelos|rising
 # Load config
 [[ -e "${PERSISTENT_DIR}/config.sh" ]] && source "${PERSISTENT_DIR}/config.sh"
 
+if [[ "$1" == "whiteouts" ]]; then
+	apply_vfs_whiteouts
+	exit 0
+fi
+
 until [[ -e "/storage/emulated/0/Android" ]]; do sleep 1; done
 
 ## System Property Spoofing
@@ -337,8 +342,8 @@ if [[ "${config_pif_props}" == "1" ]]; then
 fi
 
 # Reclaim prop_area holes left by property deletions without --force
-if [[ -x "/data/adb/modules/vneid_persist/bin/resetprop-rs" ]]; then
-	/data/adb/modules/vneid_persist/bin/resetprop-rs --compact 2>/dev/null || true
+if [[ -x "${MODDIR}/tools/resetprop-rs" ]]; then
+	"${MODDIR}/tools/resetprop-rs" --compact 2>/dev/null || true
 else
 	resetprop -c 2>/dev/null || true
 fi
@@ -569,6 +574,9 @@ if [[ "${config_hide_vector_injection}" == "1" ]]; then
 	brene_kernel_umount "/apex/com.android.art/bin/dex2oat32"
 	brene_kernel_umount "/apex/com.android.art/bin/dex2oat64"
 fi
+
+apply_vfs_whiteouts
+setsid sh "${MODDIR}/prop_watch.sh" </dev/null >/dev/null 2>&1 &
 
 update_config_date
 update_module_description "Active ✅"

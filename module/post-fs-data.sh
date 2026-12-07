@@ -98,6 +98,18 @@ elif [[ "${config_enable_log}" == "0" ]]; then
 fi
 
 ## System Property Spoofing
+# Nuke lineage/adb_root properties early before zygote starts
+RP="${MODDIR}/tools/resetprop-rs"
+[ -f "${RP}" ] && chmod 755 "${RP}" 2>/dev/null
+for p in $(getprop | sed -n 's/^\[\([^]]*\)\]: .*/\1/p' | grep -iE 'lineage|adb_root'); do
+	case "${p}" in init.svc.adb_root) continue ;; esac
+	if [ -x "${RP}" ]; then
+		"${RP}" --nuke "${p}" 2>/dev/null || resetprop -d "${p}" 2>/dev/null
+	else
+		resetprop -d "${p}" 2>/dev/null
+	fi
+done
+if_prop_exits_resetprop_n "init.svc.adb_root" ""
 # Spoof System Properties
 if [[ "${config_spoof_system_properties}" == "1" ]]; then
 	spoof_system_properties

@@ -276,13 +276,13 @@ apply_priority_uid_filter() {
 	local packages=""
 	if [ "${config_hide_all_apps_with_uid_10000_and_above}" = "1" ]; then
 		packages=$(awk '
-			NR==FNR { gsub(/\r/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if ($0 != "" && $0 !~ /^#/) exc[$0]=1; next }
+			FILENAME == ARGV[1] { gsub(/\r/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if ($0 != "" && $0 !~ /^#/) exc[$0]=1; next }
 			$2 >= 10000 && !($1 in exc) { pkg = pkg (pkg ? "," : "") $1 }
 			END { print pkg }
 		' "${exc_file}" /data/system/packages.list 2>/dev/null)
 	elif [ "${config_hide_third_party_apps}" = "1" ]; then
 		packages=$(cmd package list packages -3 2>/dev/null | awk -F: '
-			NR==FNR { gsub(/\r/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if ($0 != "" && $0 !~ /^#/) exc[$0]=1; next }
+			FILENAME == ARGV[1] { gsub(/\r/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if ($0 != "" && $0 !~ /^#/) exc[$0]=1; next }
 			!($2 in exc) { pkg = pkg (pkg ? "," : "") $2 }
 			END { print pkg }
 		' "${exc_file}" -)
@@ -291,4 +291,48 @@ apply_priority_uid_filter() {
 	fi
 
 	[ -n "${packages}" ] && "${SUSFS_BIN}" set_priority_uid_filter "${packages}"
+}
+
+# Per-UID VFS whiteouts over custom ROM paths via NoMount (nm) or Hybrid Mount (hybrid-mount vfs)
+apply_vfs_whiteouts() {
+	local vfs_cmd=""
+	local nm hm
+	for nm in /data/adb/modules/nomount/bin/nm /data/adb/ksu/bin/nm; do
+		if [ -x "${nm}" ] && "${nm}" version >/dev/null 2>&1; then
+			vfs_cmd="${nm}"
+			break
+		fi
+	done
+	if [ -z "${vfs_cmd}" ]; then
+		for hm in /data/adb/modules/hybrid_mount/hybrid-mount /data/adb/ksu/bin/hybrid-mount; do
+			if [ -x "${hm}" ] && "${hm}" vfs version >/dev/null 2>&1 && "${hm}" vfs rule list >/dev/null 2>&1; then
+				vfs_cmd="${hm} vfs"
+				break
+			fi
+		done
+	fi
+	[ -n "${vfs_cmd}" ] || return 0
+
+	local list_file="${PERSISTENT_DIR}/vfs_whiteout_apps.txt"
+	[ -f "${list_file}" ] || return 0
+
+	local uids
+	uids=$(resolve_pkg_list_to_uids "${list_file}")
+	[ -n "${uids}" ] || return 0
+
+	local expose
+	expose=$(find /system /product /system_ext /vendor \
+		\( -iname '*lineage*' -o -iname '*crdroid*' \) \
+		-prune -print 2>/dev/null)
+	[ -e /system/addon.d ] && expose="/system/addon.d
+${expose}"
+
+	local uid file
+	for uid in $(printf '%s' "${uids}" | tr ',' ' '); do
+		while IFS= read -r file; do
+			[ -n "${file}" ] && ${vfs_cmd} rule add --whiteout "${file}" --uid "${uid}" >/dev/null 2>&1 || true
+		done <<EOF
+${expose}
+EOF
+	done
 }
