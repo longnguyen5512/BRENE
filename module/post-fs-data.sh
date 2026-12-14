@@ -14,8 +14,10 @@ SUSFS_VARIANT=$(${SUSFS_BIN} show variant)
 # Load config
 [[ -e "${PERSISTENT_DIR}/config.sh" ]] && source "${PERSISTENT_DIR}/config.sh"
 
-# Restore SUSFS binary
-cp -pf "${PERSISTENT_DIR}/susfs" "${DEST_BIN_DIR}"
+# Restore SUSFS binary (only copy if missing or changed)
+if [[ ! -x "${DEST_BIN_DIR}/susfs" ]] || ! cmp -s "${PERSISTENT_DIR}/susfs" "${DEST_BIN_DIR}/susfs"; then
+	cp -pf "${PERSISTENT_DIR}/susfs" "${DEST_BIN_DIR}"
+fi
 ln -sf "${DEST_BIN_DIR}/susfs" "${DEST_BIN_DIR}/sus"       # For development
 ln -sf "${DEST_BIN_DIR}/susfs" "${DEST_BIN_DIR}/ksu_susfs" # For compatibility
 
@@ -98,17 +100,42 @@ elif [[ "${config_enable_log}" == "0" ]]; then
 fi
 
 ## System Property Spoofing
+# Nuke lineage/adb_root properties early before zygote starts
+RP="${MODDIR}/tools/resetprop-rs"
+[ -f "${RP}" ] && [ ! -x "${RP}" ] && chmod 755 "${RP}" 2>/dev/null
+RP_OK=0
+[ -x "${RP}" ] && "${RP}" --version >/dev/null 2>&1 && RP_OK=1
+for p in $(getprop | sed -n 's/^\[\([^]]*\)\]: .*/\1/p' | grep -iE 'lineage|adb_root'); do
+	case "${p}" in init.svc.adb_root) continue ;; esac
+	if [ "${RP_OK}" = "1" ]; then
+		"${RP}" --nuke "${p}" 2>/dev/null || resetprop -d "${p}" 2>/dev/null
+	else
+		resetprop -d "${p}" 2>/dev/null
+	fi
+done
+if_prop_exits_resetprop_n "init.svc.adb_root" ""
 # Spoof System Properties
 if [[ "${config_spoof_system_properties}" == "1" ]]; then
 	spoof_system_properties
 fi
-# Spoof OS Security Patch Level Property
-if [[ "${config_spoof_os_security_patch_level_property}" == "1" ]]; then
+# Spoof OS Security Patch Level Property (skip if AlwaysStrong/TrickyStore manages security_patch.txt)
+if [[ "${config_spoof_os_security_patch_level_property}" == "1" ]] && [[ ! -s "/data/adb/tricky_store/security_patch.txt" ]]; then
 	spoof_os_security_patch_level_property
 fi
-# Spoof Vendor Security Patch Level Property
-if [[ "${config_spoof_vendor_security_patch_level_property}" == "1" ]]; then
+# Spoof Vendor Security Patch Level Property (skip if AlwaysStrong/TrickyStore manages security_patch.txt)
+if [[ "${config_spoof_vendor_security_patch_level_property}" == "1" ]] && [[ ! -s "/data/adb/tricky_store/security_patch.txt" ]]; then
 	spoof_vendor_security_patch_level_property
+fi
+
+# Spoof ro.build.host before zygote forks, so Build.HOST (a static field the
+# framework caches once per process at first read) matches the live property
+# instead of the raw CI hostname. Doing this only in post-boot.sh (as before)
+# runs after zygote/system_server/early apps already cached the unspoofed
+# value, which is what Duck Detector's "ro.build.host <> Build.HOST: Mismatch"
+# System Properties finding caught. The post-boot.sh call stays as a
+# defensive re-apply; this early one is what actually fixes the mismatch.
+if [[ "${config_rom_props}" == "1" ]]; then
+	if_prop_exits_resetprop_n "ro.build.host" "abfarm-us-west1-c-0001"
 fi
 
 if [[ "${config_brene_logs}" == "1" ]]; then

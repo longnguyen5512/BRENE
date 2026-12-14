@@ -18,7 +18,10 @@ brene_clone_perm() {
 		return 1
 	fi
 
-	read -r permission owner group < <(busybox stat -c "%a %U %G" "${FROM}")
+	set -- $(busybox stat -c "%a %U %G" "${FROM}")
+	permission="$1"
+	owner="$2"
+	group="$3"
 
 	busybox chmod "${permission}" "${TO}"
 	busybox chown "${owner}":"${group}" "${TO}"
@@ -56,69 +59,110 @@ if_prop_exits_resetprop_n() {
 # }
 
 spoof_system_properties() {
-	if_prop_exits_resetprop_n "ro.secure" "1"
-	if_prop_exits_resetprop_n "ro.debuggable" "0"
-	if_prop_exits_resetprop_n "ro.adb.secure" "1"
-	if_prop_exits_resetprop_n "persist.sys.usb.config" "mtp"
-	if_prop_exits_resetprop_n "ro.boot.verifiedbootstate" "green"
-	if_prop_exits_resetprop_n "ro.boot.flash.locked" "1"
-	if_prop_exits_resetprop_n "ro.boot.veritymode" "enforcing"
-	if_prop_exits_resetprop_n "ro.boot.avb_version" "1.3"
-	if_prop_exits_resetprop_n "ro.build.type" "user"
-	if_prop_exits_resetprop_n "ro.build.tags" "release-keys"
-	if_prop_exits_resetprop_n "ro.build.keys" "release-keys"
-	if_prop_exits_resetprop_n "ro.allow.mock.location" "0"
-	if_prop_exits_resetprop_n "ro.boot.warranty_bit" "0"
-	if_prop_exits_resetprop_n "ro.warranty_bit" "0"
-	if_prop_exits_resetprop_n "ro.force.debuggable" "0"
-	if_prop_exits_resetprop_n "ro.secureboot.devicelock" "1"
-	if_prop_exits_resetprop_n "ro.secureboot.lockstate" "locked"
-	if_prop_exits_resetprop_n "ro.is_ever_orange" "0"
-	if_prop_exits_resetprop_n "ro.bootmode" "normal"
-	if_prop_exits_resetprop_n "vendor.boot.verifiedbootstate" "green"
-	if_prop_exits_resetprop_n "ro.vendor.boot.warranty_bit" "0"
-	if_prop_exits_resetprop_n "ro.vendor.warranty_bit" "0"
-	if_prop_exits_resetprop_n "init.svc.adbd" "stopped"
-	if_prop_exits_resetprop_n "init.svc_debug_pid.adbd" ""
+	local dump slot vbmeta_sz
+	dump=$(resetprop 2>/dev/null)
+	slot=$(printf '%s\n' "${dump}" | sed -n 's/^\[ro\.boot\.slot_suffix\]: \[\(.*\)\]$/\1/p' | head -n 1)
+	vbmeta_sz=$(blockdev --getsize64 "/dev/block/by-name/vbmeta${slot}" 2>/dev/null)
 
-	fingerprint_value=$(resetprop ro.build.fingerprint)
-	new_fingerprint_value="${fingerprint_value//userdebug/user}"
-	new_fingerprint_value="${new_fingerprint_value//test-keys/release-keys}"
-	new_fingerprint_value="${new_fingerprint_value//eng/}"
-	new_fingerprint_value="${new_fingerprint_value//crdroid/}"
-	new_fingerprint_value="${new_fingerprint_value//lineage/}"
-	new_fingerprint_value="${new_fingerprint_value//evolution/}"
-	if_prop_exits_resetprop_n "ro.build.fingerprint" "${new_fingerprint_value}"
+	# Single-pass awk over resetprop dump: only invoke resetprop for props that actually need changes.
+	while IFS='|' read -r op prop val; do
+		case "${op}" in
+			set) resetprop -n "${prop}" "${val}" ;;
+			del) resetprop -d "${prop}" ;;
+		esac
+	done <<EOF
+$(printf '%s\n' "${dump}" | awk -v vbmeta_sz="${vbmeta_sz}" '
+BEGIN {
+	if_ex["ro.secure"]="1"
+	if_ex["ro.debuggable"]="0"
+	if_ex["ro.adb.secure"]="1"
+	if_ex["persist.sys.usb.config"]="mtp"
+	if_ex["ro.boot.verifiedbootstate"]="green"
+	if_ex["ro.boot.flash.locked"]="1"
+	if_ex["ro.boot.veritymode"]="enforcing"
+	if_ex["ro.boot.avb_version"]="1.3"
+	if_ex["ro.build.type"]="user"
+	if_ex["ro.build.tags"]="release-keys"
+	if_ex["ro.build.keys"]="release-keys"
+	if_ex["ro.allow.mock.location"]="0"
+	if_ex["ro.boot.warranty_bit"]="0"
+	if_ex["ro.warranty_bit"]="0"
+	if_ex["ro.force.debuggable"]="0"
+	if_ex["ro.secureboot.devicelock"]="1"
+	if_ex["ro.secureboot.lockstate"]="locked"
+	if_ex["ro.is_ever_orange"]="0"
+	if_ex["ro.bootmode"]="normal"
+	if_ex["vendor.boot.verifiedbootstate"]="green"
+	if_ex["ro.vendor.boot.warranty_bit"]="0"
+	if_ex["ro.vendor.warranty_bit"]="0"
+	if_ex["init.svc.adbd"]="stopped"
+	if_ex["init.svc_debug_pid.adbd"]=""
+	if_ex["ro.boot.realme.lockstate"]="1"
+	if_ex["ro.boot.realmebootstate"]="green"
 
-	# Realme
-	if_prop_exits_resetprop_n "ro.boot.realme.lockstate" "1"
-	if_prop_exits_resetprop_n "ro.boot.realmebootstate" "green"
+	if (vbmeta_sz != "") force["ro.boot.vbmeta.size"]=vbmeta_sz
+	force["ro.boot.vbmeta.avb_version"]="1.3"
+	force["ro.boot.vbmeta.hash_alg"]="sha256"
+	force["ro.boot.vbmeta.device_state"]="locked"
+	force["ro.boot.vbmeta.invalidate_on_error"]="yes"
+	force["vendor.boot.vbmeta.device_state"]="locked"
 
-	resetprop_n "ro.boot.vbmeta.size" "$(blockdev --getsize64 "/dev/block/by-name/vbmeta$(resetprop ro.boot.slot_suffix)")"
-	resetprop_n "ro.boot.vbmeta.avb_version" "1.3"
-	resetprop_n "ro.boot.vbmeta.hash_alg" "sha256"
-	resetprop_n "ro.boot.vbmeta.device_state" "locked"
-	resetprop_n "ro.boot.vbmeta.invalidate_on_error" "yes"
-	resetprop_n "vendor.boot.vbmeta.device_state" "locked"
-
-	## Delete some prop names for newer pixel device ##
-	resetprop -d "ro.boot.verifiedbooterror"
-	resetprop -d "ro.boot.verifyerrorpart"
-	resetprop -d "vendor.boot.verifyerrorpart"
-	resetprop -d "vendor.boot.verifiedbooterror"
-	resetprop -d "crashrecovery.rescue_boot_count"
-
-	resetprop -d "service.adb.root"
-	resetprop -d "service.adb.tcp.port"
-
-	# https://android.googlesource.com/platform/frameworks/base/+/bab174bf0883cbc5039a2860a1af706a56fe6ca0%5E%21/
-	if [[ "$(resetprop ro.build.version.sdk)" -ge "36" ]]; then
-		resetprop -d "sys.oem_unlock_allowed"
-	else
-		if_prop_exits_resetprop_n "sys.oem_unlock_allowed" "0"
-	fi
-
-	resetprop -c --force
+	dels["ro.boot.verifiedbooterror"]=1
+	dels["ro.boot.verifyerrorpart"]=1
+	dels["vendor.boot.verifyerrorpart"]=1
+	dels["vendor.boot.verifiedbooterror"]=1
+	dels["crashrecovery.rescue_boot_count"]=1
+	dels["service.adb.root"]=1
+	dels["service.adb.tcp.port"]=1
+}
+/^\[.*\]: \[.*\]$/ {
+	i = index($0, "]: [")
+	if (i > 1) {
+		k = substr($0, 2, i - 2)
+		v = substr($0, i + 4, length($0) - i - 4)
+		cur[k] = v
+		has[k] = 1
+	}
+}
+END {
+	for (k in if_ex) {
+		if (has[k] && cur[k] != "" && cur[k] != if_ex[k]) {
+			print "set|" k "|" if_ex[k]
+		}
+	}
+	if (has["ro.build.fingerprint"] && cur["ro.build.fingerprint"] != "") {
+		fp = cur["ro.build.fingerprint"]
+		gsub(/userdebug/, "user", fp)
+		gsub(/test-keys/, "release-keys", fp)
+		gsub(/eng/, "", fp)
+		gsub(/crdroid/, "", fp)
+		gsub(/lineage/, "", fp)
+		gsub(/evolution/, "", fp)
+		if (fp != cur["ro.build.fingerprint"]) {
+			print "set|ro.build.fingerprint|" fp
+		}
+	}
+	for (k in force) {
+		if (!has[k] || cur[k] != force[k]) {
+			print "set|" k "|" force[k]
+		}
+	}
+	for (k in dels) {
+		if (has[k]) {
+			print "del|" k "|"
+		}
+	}
+	sdk = (has["ro.build.version.sdk"] ? cur["ro.build.version.sdk"] + 0 : 0)
+	if (sdk >= 36) {
+		if (has["sys.oem_unlock_allowed"]) print "del|sys.oem_unlock_allowed|"
+	} else {
+		if (has["sys.oem_unlock_allowed"] && cur["sys.oem_unlock_allowed"] != "" && cur["sys.oem_unlock_allowed"] != "0") {
+			print "set|sys.oem_unlock_allowed|0"
+		}
+	}
+}
+')
+EOF
 }
 
 spoof_os_security_patch_level_property() {
@@ -197,4 +241,141 @@ brene_open_redirect() {
 brene_kernel_umount() {
 	${KSU_BIN} kernel notify-module-mounted
 	${KSU_BIN} kernel umount add -f 2 "$1" 2> /dev/null
+}
+resolve_pkg_list_to_uids() {
+	local list_file="$1"
+	[ -f "${list_file}" ] || return 0
+	awk '
+		NR==FNR {
+			gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0)
+			if ($0 != "" && substr($0, 1, 1) != "#") allow[$0] = 1
+			next
+		}
+		($1 in allow) {
+			u = int($2) % 100000
+			if (u >= 10000 && !(u in seen)) {
+				seen[u] = 1
+				out = out (out ? "," : "") u
+			}
+		}
+		END { print out }
+	' "${list_file}" /data/system/packages.list 2>/dev/null
+}
+
+sync_zygisk_state() {
+	local state_file="/data/system/brene_zygisk_state"
+	local tmp_file="/data/system/.brene_zygisk_state.tmp"
+	local hide_acc="0"
+	local usb_uids=""
+	local acc_uids=""
+
+	if [ -f "${PERSISTENT_DIR}/config.sh" ] && grep -q '^config_hide_accessibility=1$' "${PERSISTENT_DIR}/config.sh" 2>/dev/null; then
+		hide_acc="1"
+	fi
+	usb_uids=$(resolve_pkg_list_to_uids "${PERSISTENT_DIR}/usb_debug_allow_apps.txt")
+	acc_uids=$(resolve_pkg_list_to_uids "${PERSISTENT_DIR}/accessibility_allow_apps.txt")
+
+	{
+		printf 'hide_accessibility=%s\n' "${hide_acc}"
+		printf 'usb_uids=%s\n' "${usb_uids}"
+		printf 'acc_uids=%s\n' "${acc_uids}"
+	} > "${tmp_file}" 2>/dev/null || return 0
+
+	chown 1000:1000 "${tmp_file}" 2>/dev/null || true
+	chmod 0644 "${tmp_file}" 2>/dev/null || true
+	chcon u:object_r:system_data_file:s0 "${tmp_file}" 2>/dev/null || true
+	mv -f "${tmp_file}" "${state_file}" 2>/dev/null || rm -f "${tmp_file}"
+}
+
+apply_usb_debug_allow_apps() {
+	sync_zygisk_state
+	local param="/sys/module/unix/parameters/jdwp_allow_uids"
+	local list_file="${PERSISTENT_DIR}/usb_debug_allow_apps.txt"
+	local uids=""
+	[ -w "${param}" ] || return 0
+	uids=$(resolve_pkg_list_to_uids "${list_file}")
+	printf '%s' "${uids}" > "${param}" 2>/dev/null || true
+
+	local tls_param="/sys/module/unix/parameters/adb_tls_port"
+	if [ -w "${tls_param}" ]; then
+		local tls_port
+		tls_port=$(getprop service.adb.tls.port 2>/dev/null)
+		case "${tls_port}" in
+			''|*[!0-9]*) tls_port=0 ;;
+		esac
+		printf '%s' "${tls_port}" > "${tls_param}" 2>/dev/null || true
+	fi
+}
+
+# Build and apply susfs priority_uid_filter while excluding packages in priority_uid_filter_exceptions.txt
+apply_priority_uid_filter() {
+	local exc_file="${PERSISTENT_DIR}/priority_uid_filter_exceptions.txt"
+	local cfg_file="${PERSISTENT_DIR}/config.sh"
+	if [ ! -f "${exc_file}" ]; then
+		: > "${exc_file}"
+	fi
+	[ -f "${cfg_file}" ] && . "${cfg_file}" 2>/dev/null || true
+
+	local packages=""
+	if [ "${config_hide_all_apps_with_uid_10000_and_above}" = "1" ]; then
+		packages=$(awk '
+			FILENAME == ARGV[1] { gsub(/\r/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if ($0 != "" && $0 !~ /^#/) exc[$0]=1; next }
+			$2 >= 10000 && !($1 in exc) { pkg = pkg (pkg ? "," : "") $1 }
+			END { print pkg }
+		' "${exc_file}" /data/system/packages.list 2>/dev/null)
+	elif [ "${config_hide_third_party_apps}" = "1" ]; then
+		packages=$(cmd package list packages -3 2>/dev/null | awk -F: '
+			FILENAME == ARGV[1] { gsub(/\r/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if ($0 != "" && $0 !~ /^#/) exc[$0]=1; next }
+			!($2 in exc) { pkg = pkg (pkg ? "," : "") $2 }
+			END { print pkg }
+		' "${exc_file}" -)
+	else
+		return 0
+	fi
+
+	[ -n "${packages}" ] && "${SUSFS_BIN}" set_priority_uid_filter "${packages}"
+}
+
+# Per-UID VFS whiteouts over custom ROM paths via NoMount (nm) or Hybrid Mount (hybrid-mount vfs)
+apply_vfs_whiteouts() {
+	local vfs_cmd=""
+	local nm hm
+	for nm in /data/adb/modules/nomount/bin/nm /data/adb/ksu/bin/nm; do
+		if [ -x "${nm}" ] && "${nm}" version >/dev/null 2>&1; then
+			vfs_cmd="${nm}"
+			break
+		fi
+	done
+	if [ -z "${vfs_cmd}" ]; then
+		for hm in /data/adb/modules/hybrid_mount/hybrid-mount /data/adb/ksu/bin/hybrid-mount; do
+			if [ -x "${hm}" ] && "${hm}" vfs version >/dev/null 2>&1 && "${hm}" vfs rule list >/dev/null 2>&1; then
+				vfs_cmd="${hm} vfs"
+				break
+			fi
+		done
+	fi
+	[ -n "${vfs_cmd}" ] || return 0
+
+	local list_file="${PERSISTENT_DIR}/vfs_whiteout_apps.txt"
+	[ -f "${list_file}" ] || return 0
+
+	local uids
+	uids=$(resolve_pkg_list_to_uids "${list_file}")
+	[ -n "${uids}" ] || return 0
+
+	local expose
+	expose=$(find /system /product /system_ext /vendor \
+		\( -iname '*lineage*' -o -iname '*crdroid*' \) \
+		-prune -print 2>/dev/null)
+	[ -e /system/addon.d ] && expose="/system/addon.d
+${expose}"
+
+	local uid file
+	for uid in $(printf '%s' "${uids}" | tr ',' ' '); do
+		while IFS= read -r file; do
+			[ -n "${file}" ] && ${vfs_cmd} rule add --whiteout "${file}" --uid "${uid}" >/dev/null 2>&1 || true
+		done <<EOF
+${expose}
+EOF
+	done
 }

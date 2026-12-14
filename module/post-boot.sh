@@ -6,14 +6,27 @@ KSU_MODULES_DIR=/data/adb/modules
 SUSFS_BIN=/data/adb/ksu/bin/susfs
 PERSISTENT_DIR=/data/adb/brene
 DEST_BIN_DIR=/data/adb/ksu/bin
-CUSTOM_ROM_NAMES="lineage|infinity|evolution|crdroid|mistos|axion|pixelos|rising|lunaris|halcyon|havoc|alphadroid|bliss|calyx|derpfest|graphene|lmodroid|lumine|matrixx|clover|yaap|aospa"
+CUSTOM_ROM_NAMES="lineage|infinity|evolution|crdroid|mistos|axion|pixelos|rising|lunaris|halcyon|havoc|alphadroid|bliss|calyx|derpfest|graphene|lmodroid|lumine|matrixx|clover|yaap|aospa|omni|nikgapps|libremobileos|chaldea"
 
 # Load utils
 [[ -e "${MODDIR}/utils.sh" ]] && source "${MODDIR}/utils.sh"
 # Load config
 [[ -e "${PERSISTENT_DIR}/config.sh" ]] && source "${PERSISTENT_DIR}/config.sh"
 
-until [[ -e "/storage/emulated/0/Android" ]]; do sleep 1; done
+if [[ "$1" == "whiteouts" ]]; then
+	apply_vfs_whiteouts
+	exit 0
+fi
+
+# Apply early-boot stealth before waiting on emulated storage so apps
+# launched right after unlock cannot race getpriority or /data/system/neozygisk.
+if [[ -e "/data/system/neozygisk" ]]; then
+	brene_sus_path "/data/system/neozygisk"
+	brene_sus_path_loop "/data/system/neozygisk"
+fi
+apply_priority_uid_filter
+
+until [[ -e "/storage/emulated/0/Android" ]]; do sleep 0.3; done
 
 ## System Property Spoofing
 # Spoof System Properties
@@ -23,14 +36,18 @@ if [[ "${config_spoof_system_properties}" == "1" ]]; then
 	# set after vold settles so the encrypted transition still reaches vendor init triggers
 	if_prop_exits_resetprop_n "ro.crypto.state" "encrypted"
 fi
-# Spoof OS Security Patch Level Property
-if [[ "${config_spoof_os_security_patch_level_property}" == "1" ]]; then
-	spoof_os_security_patch_level_property
-fi
-# Spoof Vendor Security Patch Level Property
-if [[ "${config_spoof_vendor_security_patch_level_property}" == "1" ]]; then
-	spoof_vendor_security_patch_level_property
-fi
+# OS/Vendor Security Patch Level are spoofed once in post-fs-data.sh, before
+# zygote forks and caches Build.VERSION.SECURITY_PATCH. Re-running
+# spoof_os/vendor_security_patch_level_property() here used to redo it after
+# boot with BRENE's own independent rolling-date guess, which can disagree
+# with AlwaysStrong/tricky_store's post-fs-data write (synced with its
+# security_patch.txt for TEE attestation) if that module also owns the
+# property. The result was a live-property vs Build.* mismatch Duck Detector
+# flags under System Properties ("ro.build.version.security_patch <>
+# Build.VERSION.SECURITY_PATCH"), with no benefit: nothing re-reads this
+# property later the way ro.crypto.state's vendor init triggers do above.
+# See PIXEL5_MODULE_UPDATE_NOTES.md section 1 and CLAUDE.md "No spoofing
+# overlap" (AlwaysStrong owns attestation-facing properties).
 
 # Remove "..5.u.S"
 TARGET="..5.u.S"
@@ -39,22 +56,22 @@ TARGET2="/storage/emulated/0/Android/data/${TARGET}"
 TARGET3="/storage/emulated/0/Android/media/${TARGET}"
 TARGET4="/storage/emulated/0/Android/obb/${TARGET}"
 rm -rf "${TARGET1}" "${TARGET2}" "${TARGET3}" "${TARGET4}"
-inotifyd "${MODDIR}/inotify.sh" /storage/emulated/0:n &
+setsid inotifyd "${MODDIR}/inotify.sh" /storage/emulated/0:n </dev/null >/dev/null 2>&1 &
 
 # Hide KernelSU directories
 if [[ "${config_hide_ksu_directories}" == "1" ]]; then
 	sh "${MODDIR}/remove_ksu_directory.sh"
-	inotifyd "${MODDIR}/remove_ksu_directory.sh" /storage/emulated/0/Android/data:n &
-	inotifyd "${MODDIR}/remove_ksu_directory.sh" /storage/emulated/0/Android/media:n &
-	inotifyd "${MODDIR}/remove_ksu_directory.sh" /storage/emulated/0/Android/obb:n &
+	setsid inotifyd "${MODDIR}/remove_ksu_directory.sh" /storage/emulated/0/Android/data:n </dev/null >/dev/null 2>&1 &
+	setsid inotifyd "${MODDIR}/remove_ksu_directory.sh" /storage/emulated/0/Android/media:n </dev/null >/dev/null 2>&1 &
+	setsid inotifyd "${MODDIR}/remove_ksu_directory.sh" /storage/emulated/0/Android/obb:n </dev/null >/dev/null 2>&1 &
 fi
 
 # Remove suspicious directories in /sdcard/Android/[data | media | obb]
 if [[ -e "${PERSISTENT_DIR}/remove_sus_dir_sdcard_android_data_media_obb.txt" ]]; then
 	sh "${MODDIR}/remove_sus_dir.sh"
-	inotifyd "${MODDIR}/remove_sus_dir.sh" /storage/emulated/0/Android/data:n &
-	inotifyd "${MODDIR}/remove_sus_dir.sh" /storage/emulated/0/Android/media:n &
-	inotifyd "${MODDIR}/remove_sus_dir.sh" /storage/emulated/0/Android/obb:n &
+	setsid inotifyd "${MODDIR}/remove_sus_dir.sh" /storage/emulated/0/Android/data:n </dev/null >/dev/null 2>&1 &
+	setsid inotifyd "${MODDIR}/remove_sus_dir.sh" /storage/emulated/0/Android/media:n </dev/null >/dev/null 2>&1 &
+	setsid inotifyd "${MODDIR}/remove_sus_dir.sh" /storage/emulated/0/Android/obb:n </dev/null >/dev/null 2>&1 &
 fi
 
 ## For paths that are frequently modified, we can add them via 'add_sus_path_loop' ##
@@ -300,29 +317,95 @@ fi
 # fi
 # EOF
 
+# Cached single-pass filesystem scan for all hiding passes below (cleaned on exit).
+# Read-only /system+/system_ext+/vendor+/product list is persisted across boots
+# keyed by ROM build stamp so normal reboots skip scanning 15k+ immutable files.
+_SCAN_DIR="${PERSISTENT_DIR}/.boot_scan_$$"
+_SYS_CACHE="${PERSISTENT_DIR}/.sys_list.cache"
+_SYS_STAMP_FILE="${PERSISTENT_DIR}/.sys_list.fp"
+_MOD_SIG=$(ls -1 /data/adb/modules/*/module.prop /data/adb/modules/*/disable 2>/dev/null | cksum | awk '{print $1":"$2}')
+_SYS_STAMP="$(resetprop ro.build.version.incremental):$(resetprop ro.build.date.utc):${_MOD_SIG}"
+SYS_LIST="${_SYS_CACHE}"
+DATA_TOP_LIST="${_SCAN_DIR}/data_top.list"
+DATA_CACHE_LIST="${_SCAN_DIR}/data_cache.list"
+mkdir -p "${_SCAN_DIR}"
+trap 'rm -rf "${_SCAN_DIR}"' EXIT
+
+_need_sys=0
+_need_data_top=0
+_need_data_cache=0
+[[ "${config_hide_framework_res_apk}" == "1" || "${config_hide_gapps}" == "1" || "${config_hide_custom_rom_paths}" == "1" || "${config_hide_custom_rom_paths_2}" == "1" || "${config_hide_lineage_strings}" == "1" ]] && _need_sys=1
+[[ "${config_hide_gapps}" == "1" || "${config_hide_custom_rom_paths}" == "1" ]] && _need_data_top=1
+[[ "${config_hide_gapps}" == "1" || "${config_hide_custom_rom_paths_2}" == "1" ]] && _need_data_cache=1
+
+_scan_pids=""
+_sys_refreshed=0
+if [[ "${_need_sys}" == "1" ]]; then
+	if [[ ! -s "${_SYS_CACHE}" || "$(cat "${_SYS_STAMP_FILE}" 2>/dev/null)" != "${_SYS_STAMP}" ]]; then
+		_sys_refreshed=1
+		find /system /system_ext /vendor /product 2>/dev/null > "${_SCAN_DIR}/sys.tmp" &
+		_scan_pids="${_scan_pids} $!"
+	fi
+fi
+if [[ "${_need_data_top}" == "1" ]]; then
+	find /data -maxdepth 1 2>/dev/null > "${DATA_TOP_LIST}" &
+	_scan_pids="${_scan_pids} $!"
+fi
+if [[ "${_need_data_cache}" == "1" ]]; then
+	find /data/misc /data/dalvik-cache /data/resource-cache 2>/dev/null > "${DATA_CACHE_LIST}" &
+	_scan_pids="${_scan_pids} $!"
+fi
+# Wait ONLY for scan jobs — never bare `wait` (inotifyd daemons are background children too)
+[[ -n "${_scan_pids}" ]] && wait ${_scan_pids}
+if [[ "${_sys_refreshed}" == "1" && -s "${_SCAN_DIR}/sys.tmp" ]]; then
+	mv -f "${_SCAN_DIR}/sys.tmp" "${_SYS_CACHE}"
+	printf '%s\n' "${_SYS_STAMP}" > "${_SYS_STAMP_FILE}"
+	rm -f "${PERSISTENT_DIR}/.lineage_rc.cache" "${PERSISTENT_DIR}/.lineage_rc.fp"
+fi
+
 # Hide framework-res.apk
 if [[ "${config_hide_framework_res_apk}" == "1" ]]; then
-	find /system -iname "*framework-res.apk" | while read -r path; do
+	grep -iE '^/system/.*framework-res\.apk$' "${SYS_LIST}" | while read -r path; do
 		brene_sus_map "${path}"
 	done
 fi
 
+PROP_DUMP=""
+if [[ "${config_rom_props}" == "1" || "${config_pif_props}" == "1" ]]; then
+	PROP_DUMP=$(resetprop 2>/dev/null)
+fi
+
 # Remove Custom ROM Properties
 if [[ "${config_rom_props}" == "1" ]]; then
-	resetprop | grep -iE "${CUSTOM_ROM_NAMES}" | awk -F'[][]' '{print $2}' | while read -r prop; do
+	printf '%s\n' "${PROP_DUMP}" | grep -iE "${CUSTOM_ROM_NAMES}" | awk -F'[][]' '{print $2}' | while read -r prop; do
 		resetprop -d "${prop}"
 	done
 
 	resetprop -d "ro.modversion"
+	resetprop -d "sys.lineage_settings_system_version"
+	if_prop_exits_resetprop_n "ro.build.host" "abfarm-us-west1-c-0001"
+
+	# Replace Generic System identifiers with device values
+	if_prop_exits_resetprop_n "ro.product.system.brand" "google"
+	if_prop_exits_resetprop_n "ro.product.system.device" "redfin"
+	if_prop_exits_resetprop_n "ro.product.system.manufacturer" "Google"
+	if_prop_exits_resetprop_n "ro.product.system.model" "Pixel 5"
+	if_prop_exits_resetprop_n "ro.product.system.name" "redfin"
 fi
 
 # Remove Play Integrity Fix Properties
 if [[ "${config_pif_props}" == "1" ]]; then
-	resetprop | grep -iE "pihook|pixelprops|spoof" | awk -F'[][]' '{print $2}' | while read -r prop; do
+	printf '%s\n' "${PROP_DUMP}" | grep -iE "pihook|pixelprops|spoof" | awk -F'[][]' '{print $2}' | while read -r prop; do
 		resetprop -d -p "${prop}"
 	done
 fi
 
+# Reclaim prop_area holes left by property deletions without --force
+if [[ -x "${MODDIR}/tools/resetprop-rs" ]] && "${MODDIR}/tools/resetprop-rs" --version >/dev/null 2>&1; then
+	"${MODDIR}/tools/resetprop-rs" --compact 2>/dev/null || resetprop -c 2>/dev/null || true
+else
+	resetprop -c 2>/dev/null || true
+fi
 # Fix /data/local/tmp Inconsistencies
 if [[ "${config_fix_data_local_tmp_inconsistencies}" == "1" ]]; then
 	target_folder="/data/local/tmp"
@@ -369,44 +452,62 @@ fi
 if [[ "${config_hide_gapps}" == "1" ]]; then
 	keyword="gapps"
 
-	find /system /system_ext /vendor /product -iname "*${keyword}*" | while read -r path; do
-		brene_sus_map "${path}"
-		brene_sus_path_loop "${path}"
-	done
-
-	find /data -maxdepth 1 -iname "*${keyword}*" | while read -r path; do
-		brene_sus_map "${path}"
-		brene_sus_path_loop "${path}"
-	done
-
-	find /data/misc /data/dalvik-cache /data/resource-cache -iname "*${keyword}*" | while read -r path; do
+	grep -hiE "/[^/]*${keyword}[^/]*$" "${SYS_LIST}" "${DATA_TOP_LIST}" "${DATA_CACHE_LIST}" | while read -r path; do
 		brene_sus_map "${path}"
 		brene_sus_path_loop "${path}"
 	done
 fi
 
+# Hide /dev/socket/adbd from non-root apps via SUSFS & apply per-app @jdwp-control allowlist
+brene_sus_path "/dev/socket/adbd"
+brene_sus_path_loop "/dev/socket/adbd"
+apply_usb_debug_allow_apps
+
 # Hide Custom ROM Paths
 if [[ "${config_hide_custom_rom_paths}" == "1" ]]; then
-	for i in ${CUSTOM_ROM_NAMES//|/ }; do
-		find /system /system_ext /vendor /product -iname "*${i}*" | while read -r path; do
-			brene_sus_map "${path}"
-			brene_sus_path_loop "${path}"
-		done
+	grep -iE "/[^/]*(${CUSTOM_ROM_NAMES})[^/]*$" "${SYS_LIST}" | while read -r path; do
+		brene_sus_map "${path}"
+		case "${path}" in
+			# Keep framework/overlay APKs openable for AppZygote and system apps (e.g. OmniJaws) openable by their own UID
+			*/framework/*|*/overlay/*|*-res.apk|*/app/*|*/priv-app/*) ;;
+			*) brene_sus_path_loop "${path}" ;;
+		esac
+	done
 
-		find /data -maxdepth 1 -iname "*${i}*" | while read -r path; do
-			brene_sus_map "${path}"
-			brene_sus_path_loop "${path}"
-		done
+	grep -iE "/[^/]*(${CUSTOM_ROM_NAMES})[^/]*$" "${DATA_TOP_LIST}" | while read -r path; do
+		brene_sus_map "${path}"
+		brene_sus_path_loop "${path}"
 	done
 fi
 
 # Hide Custom ROM Paths (Extended)
 if [[ "${config_hide_custom_rom_paths_2}" == "1" ]]; then
-	for i in ${CUSTOM_ROM_NAMES//|/ }; do
-		find /data/misc /data/dalvik-cache /data/resource-cache -iname "*${i}*" | while read -r path; do
-			brene_sus_map "${path}"
-			brene_sus_path_loop "${path}"
-		done
+	grep -iE "/[^/]*(${CUSTOM_ROM_NAMES})[^/]*$" "${DATA_CACHE_LIST}" | while read -r path; do
+		brene_sus_map "${path}"
+		case "${path}" in
+			*platform-res*|*/framework/*|/data/resource-cache/*|*overlay*|*idmap*) ;;
+			*) brene_sus_path_loop "${path}" ;;
+		esac
+	done
+
+	# Scrub remaining ROM/aosp_redfin/overlay maps from /proc/<pid>/maps (sus_map only, never sus_path on overlays)
+	grep -hiE '/[^/]*(aosp_redfin|org\.aosp|AxSandbox|AxThemeStore|PixelParts|AppLocker|BatteryStatsViewer|GameSpace)[^/]*$' "${SYS_LIST}" "${DATA_CACHE_LIST}" | grep -vE '^/data/(misc|dalvik-cache)/' | while read -r path; do
+		brene_sus_map "${path}"
+	done
+
+	# Hide readable SELinux policy/context & ROM-specific sysconfig/permission files from uid >= 10000
+	for rom_meta_file in \
+		/system_ext/etc/selinux/system_ext_sepolicy.cil \
+		/system_ext/etc/selinux/system_ext_service_contexts \
+		/system_ext/etc/selinux/system_ext_file_contexts \
+		/vendor/etc/selinux/vendor_service_contexts \
+		/vendor/etc/selinux/plat_pub_versioned.cil \
+		/system_ext/etc/permissions/privapp-permissions-axthemestore.xml \
+		/system_ext/etc/permissions/privapp-permissions-axsandbox.xml \
+		/product/etc/permissions/privapp-permissions-pixelparts.xml \
+		/product/etc/sysconfig/initial-package-stopped-states-aosp.xml \
+		/product/etc/sysconfig/preinstalled-packages-platform-aosp-product.xml; do
+		[[ -e "${rom_meta_file}" ]] && brene_sus_path_loop "${rom_meta_file}"
 	done
 fi
 
@@ -424,18 +525,6 @@ if [[ "${config_hide_suspicious_pty}" == "1" ]]; then
 	for i in $(seq 0 5); do
 		brene_sus_path_loop "/dev/pts/${i}"
 	done
-fi
-
-# Hide third party apps
-if [[ "${config_hide_third_party_apps}" == "1" ]]; then
-	packages=$(cmd package list packages -3 | awk -F: '{pkg = pkg (pkg ? "," : "") $2} END {print pkg}')
-	${SUSFS_BIN} set_priority_uid_filter "${packages}"
-fi
-
-# Hide all apps with uid >= 10000
-if [[ "${config_hide_all_apps_with_uid_10000_and_above}" == "1" ]]; then
-	packages=$(awk '$2 >= 10000 {pkg = pkg (pkg ? "," : "") $1} END {print pkg}' /data/system/packages.list)
-	${SUSFS_BIN} set_priority_uid_filter "${packages}"
 fi
 
 # Developer Options
@@ -484,7 +573,7 @@ fi
 
 # Hide LineageOS Strings
 if [[ "${config_hide_lineage_strings}" == "1" ]]; then
-	find /system /system_ext /vendor /product \( -iname "*sepolicy.cil" -o -iname "*file_contexts" \) | while read -r path; do
+	grep -iE '(sepolicy\.cil|file_contexts)$' "${SYS_LIST}" | tee "${PERSISTENT_DIR}/.sepolicy_files" | while read -r path; do
 		file_name=$(basename "${path}")
 		fake_file_path="${PERSISTENT_DIR}/fake_files/${file_name}"
 
@@ -495,18 +584,24 @@ if [[ "${config_hide_lineage_strings}" == "1" ]]; then
 		brene_open_redirect "${path}" "${fake_file_path}" '3'
 	done
 
-	find /system /system_ext /vendor /product -iname "*.rc" | while read -r path; do
-		if grep -iq "lineage" "${path}"; then
-			file_name=$(basename "${path}")
-			fake_file_path="${PERSISTENT_DIR}/fake_files/${file_name}"
+	_RC_CACHE="${PERSISTENT_DIR}/.lineage_rc.cache"
+	_RC_STAMP_FILE="${PERSISTENT_DIR}/.lineage_rc.fp"
+	if [[ ! -f "${_RC_CACHE}" || "$(cat "${_RC_STAMP_FILE}" 2>/dev/null)" != "${_SYS_STAMP}" ]]; then
+		grep -iE '\.rc$' "${SYS_LIST}" | tr '\n' '\0' | xargs -0 grep -il "lineage" 2>/dev/null > "${_RC_CACHE}.tmp"
+		mv -f "${_RC_CACHE}.tmp" "${_RC_CACHE}"
+		printf '%s\n' "${_SYS_STAMP}" > "${_RC_STAMP_FILE}"
+	fi
+	while read -r path; do
+		[ -n "${path}" ] || continue
+		file_name=$(basename "${path}")
+		fake_file_path="${PERSISTENT_DIR}/fake_files/${file_name}"
 
-			[[ ! -f "${fake_file_path}" ]] && {
-				touch "${fake_file_path}"
-			}
+		[[ ! -f "${fake_file_path}" ]] && {
+			touch "${fake_file_path}"
+		}
 
-			brene_open_redirect "${path}" "${fake_file_path}" '3'
-		fi
-	done
+		brene_open_redirect "${path}" "${fake_file_path}" '3'
+	done < "${_RC_CACHE}"
 
 	path=/system_ext/etc/permissions/Updater.xml
 	file_name=$(basename "${path}")
@@ -522,10 +617,15 @@ if [[ "${config_hide_vector_injection}" == "1" ]]; then
 
 		brene_sus_map "${i}"
 	done
+	# Unmount Vector's dex2oat bind-mounts from app mount namespaces by default
+	brene_kernel_umount "/apex/com.android.art/bin/dex2oat32"
+	brene_kernel_umount "/apex/com.android.art/bin/dex2oat64"
 fi
 
+apply_vfs_whiteouts
+setsid sh "${MODDIR}/prop_watch.sh" </dev/null >/dev/null 2>&1 &
+
 update_config_date
-resetprop -c --force
 update_module_description "Active ✅"
 
 if [[ "${config_brene_logs}" == "1" ]]; then

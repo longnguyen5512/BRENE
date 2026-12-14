@@ -21,7 +21,41 @@ echo "██████╔╝██║  ██║███████╗██
 echo "╚═════╝ ╚═╝  ╚═╝╚══════╝╚═╝  ╚═══╝╚══════╝"
 echo ""
 
-echo "Soon"
+# Refresh per-UID VFS whiteouts
+apply_vfs_whiteouts
+
+# Clear cached verdict / cache / webview for every package in vfs_whiteout_apps.txt
+# while preserving login / biometric / shared_prefs data (e.g. SKS_* for VNeID).
+clear_app_cache() {
+	local pkg="$1"
+	local d="/data/data/${pkg}"
+	local cmd="am force-stop --user 0 '${pkg}' 2>/dev/null || true; rm -rf '${d}/cache/'* '${d}/code_cache/'* '${d}/app_webview/'*"
+	if [ "${pkg}" = "com.vnid" ]; then
+		cmd="${cmd}; rm -f '${d}/files/cmwoawp.ogg' '${d}/files/xwoccmwldwasxm.dat'"
+	fi
+	if [ -d "${d}" ]; then
+		sh -c "${cmd}"
+	elif nsenter -t 1 -m -- test -d "${d}" 2>/dev/null; then
+		nsenter -t 1 -m -- sh -c "${cmd}"
+	else
+		echo "SKIP: ${pkg} (data dir not found)"
+		return 0
+	fi
+	echo "OK: cleared ${pkg} cache/webview"
+}
+
+LIST_FILE="${PERSISTENT_DIR}/vfs_whiteout_apps.txt"
+if [ -f "${LIST_FILE}" ]; then
+	while IFS= read -r pkg || [ -n "${pkg}" ]; do
+		pkg=$(printf '%s' "${pkg}" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+		case "${pkg}" in
+			""|\#*) continue ;;
+		esac
+		clear_app_cache "${pkg}"
+	done < "${LIST_FILE}"
+else
+	echo "SKIP: ${LIST_FILE} not found"
+fi
 
 # echo "- BRENE Version: $(grep "^version=" "${MODDIR}/module.prop" | cut -d'=' -f2)"
 # echo "- SUSFS Version: $(${SUSFS_BIN} show version)"
