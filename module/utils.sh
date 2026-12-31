@@ -367,6 +367,9 @@ ${expose}"
 	local uid file
 	for uid in $(printf '%s' "${uids}" | tr ',' ' '); do
 		while IFS= read -r file; do
+			case "${file}" in
+				*/framework/*|*/overlay/*|*-res.apk|*/app/*|*/priv-app/*) continue ;;
+			esac
 			[ -n "${file}" ] && ${vfs_cmd} rule add --whiteout "${file}" --uid "${uid}" >/dev/null 2>&1 || true
 		done <<EOF
 ${expose}

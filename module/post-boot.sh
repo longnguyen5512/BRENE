@@ -439,11 +439,14 @@ apply_usb_debug_allow_apps
 # Hide Custom ROM Paths
 if [[ "${config_hide_custom_rom_paths}" == "1" ]]; then
 	grep -iE "/[^/]*(${CUSTOM_ROM_NAMES})[^/]*$" "${SYS_LIST}" | while read -r path; do
-		brene_sus_map "${path}"
 		case "${path}" in
-			# Keep framework/overlay APKs openable for AppZygote and system apps (e.g. OmniJaws) openable by their own UID
+			# Keep framework/overlay APKs visible in /proc/pid/maps and openable for AppZygote
+			# (sus_map creates gaps caught by Duck Detector's mmap NOREPLACE + mincore scan)
 			*/framework/*|*/overlay/*|*-res.apk|*/app/*|*/priv-app/*) ;;
-			*) brene_sus_path_loop "${path}" ;;
+			*)
+				brene_sus_map "${path}"
+				brene_sus_path_loop "${path}"
+				;;
 		esac
 	done
 
@@ -456,15 +459,17 @@ fi
 # Hide Custom ROM Paths (Extended)
 if [[ "${config_hide_custom_rom_paths_2}" == "1" ]]; then
 	grep -iE "/[^/]*(${CUSTOM_ROM_NAMES})[^/]*$" "${DATA_CACHE_LIST}" | while read -r path; do
-		brene_sus_map "${path}"
 		case "${path}" in
 			*platform-res*|*/framework/*|/data/resource-cache/*|*overlay*|*idmap*) ;;
-			*) brene_sus_path_loop "${path}" ;;
+			*)
+				brene_sus_map "${path}"
+				brene_sus_path_loop "${path}"
+				;;
 		esac
 	done
 
-	# Scrub remaining ROM/aosp_redfin/overlay maps from /proc/<pid>/maps (sus_map only, never sus_path on overlays)
-	grep -hiE '/[^/]*(aosp_redfin|org\.aosp|AxSandbox|AxThemeStore|PixelParts|AppLocker|BatteryStatsViewer|GameSpace)[^/]*$' "${SYS_LIST}" "${DATA_CACHE_LIST}" | grep -vE '^/data/(misc|dalvik-cache)/' | while read -r path; do
+	# Scrub remaining ROM/aosp_redfin/overlay maps from /proc/<pid>/maps (skip framework/overlay/idmap to avoid maps gaps)
+	grep -hiE '/[^/]*(aosp_redfin|org\.aosp|AxSandbox|AxThemeStore|PixelParts|AppLocker|BatteryStatsViewer|GameSpace)[^/]*$' "${SYS_LIST}" "${DATA_CACHE_LIST}" | grep -vE '^/data/(misc|dalvik-cache|resource-cache)/' | grep -vE '(/framework/|/overlay/|-res\.apk|idmap)' | while read -r path; do
 		brene_sus_map "${path}"
 	done
 
